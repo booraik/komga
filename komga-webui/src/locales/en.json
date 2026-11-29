@@ -128,6 +128,7 @@
     "settings": {
       "always_fullscreen": "Always Full Screen",
       "animate_page_transitions": "Animate page transitions",
+      "auto_scroll": "Auto scroll",
       "background_color": "Background color",
       "background_colors": {
         "black": "Black",

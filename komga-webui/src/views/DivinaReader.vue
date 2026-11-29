@@ -137,6 +137,7 @@
 
       <paged-reader
         v-else
+        ref="reader"
         :pages="pages"
         :page.sync="page"
         :reading-direction="readingDirection"
@@ -247,6 +248,14 @@
                   :items="pageLayouts"
                   v-model="pageLayoutSetting"
                   :label="$t('bookreader.settings.page_layout')"
+                />
+              </v-list-item>
+
+              <v-list-item>
+                <settings-select
+                  :items="autoScrollIntervals"
+                  v-model="autoScroll"
+                  :label="$t('bookreader.settings.auto_scroll')"
                 />
               </v-list-item>
             </template>
@@ -408,7 +417,10 @@ export default Vue.extend({
         pageMargin: 0,
         readingDirection: ReadingDirection.LEFT_TO_RIGHT,
         backgroundColor: 'black',
+        autoScroll: 0,
       },
+      autoScrollTimer: 0,
+      autoScrollElapsed: 0,
       shortcuts: {} as any,
       notification: {
         enabled: false,
@@ -440,6 +452,11 @@ export default Vue.extend({
         {text: this.$t('bookreader.settings.background_colors.gray').toString(), value: '#212121'},
         {text: this.$t('bookreader.settings.background_colors.black').toString(), value: 'black'},
       ],
+      // seconds before moving to the next page, 0 to disable
+      autoScrollIntervals: [0, 3, 5, 10, 15, 20, 30, 45, 60].map(x => ({
+        text: x === 0 ? this.$i18n.t('bookreader.settings.side_padding_none').toString() : `${x}s`,
+        value: x,
+      })),
     }
   },
   created() {
@@ -473,6 +490,7 @@ export default Vue.extend({
     this.sidePadding = this.$store.state.persistedState.webreader.continuous.padding
     this.pageMargin = this.$store.state.persistedState.webreader.continuous.margin
     this.backgroundColor = this.$store.state.persistedState.webreader.background
+    this.autoScroll = this.$store.state.persistedState.webreader.autoScroll
 
     this.setup(this.bookId, Number(this.$route.query.page))
   },
@@ -481,6 +499,7 @@ export default Vue.extend({
 
     this.$vuetify.rtl = (this.$t('common.locale_rtl') === 'true')
     window.removeEventListener('keydown', this.keyPressed)
+    clearInterval(this.autoScrollTimer)
     if (screenfull.isEnabled) {
       screenfull.off('change', this.fullscreenChanged)
       screenfull.exit()
@@ -505,6 +524,7 @@ export default Vue.extend({
   watch: {
     page: {
       handler(val, old) {
+        this.autoScrollElapsed = 0
         if (val) {
           this.markProgress(val)
           this.goToPage = val
@@ -700,6 +720,20 @@ export default Vue.extend({
         this.$store.commit('setWebreaderAlwaysFullscreen', alwaysFullscreen)
         if (alwaysFullscreen) this.enterFullscreen()
         else screenfull.isEnabled && screenfull.exit()
+      },
+    },
+    autoScroll: {
+      get: function (): number {
+        return this.settings.autoScroll
+      },
+      set: function (seconds: number): void {
+        if (this.autoScrollIntervals.some(x => x.value === seconds)) {
+          this.settings.autoScroll = seconds
+          this.$store.commit('setWebreaderAutoScroll', seconds)
+          this.autoScrollElapsed = 0
+          clearInterval(this.autoScrollTimer)
+          if (seconds > 0) this.autoScrollTimer = window.setInterval(this.autoScrollTick, 1000)
+        }
       },
     },
   },
@@ -900,6 +934,16 @@ export default Vue.extend({
       this.pageLayoutSetting = setting
       const text = this.pageLayouts.find(x => x.value === setting)?.text
       this.sendNotification(`${this.$t('bookreader.cycling_page_layout')}: ${text}`)
+    },
+    autoScrollTick() {
+      const reader = this.$refs.reader as any
+      // the countdown is held while a menu is shown, the tab is hidden, or the last page is reached
+      if (this.showToolbars || this.showSettings || this.showExplorer || this.showHelp || document.hidden || !reader?.canNext) {
+        this.autoScrollElapsed = 0
+      } else if (++this.autoScrollElapsed >= this.autoScroll) {
+        this.autoScrollElapsed = 0
+        reader.next()
+      }
     },
     toggleToolbars() {
       this.showToolbars = !this.showToolbars
