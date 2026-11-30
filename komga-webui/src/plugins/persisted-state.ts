@@ -15,6 +15,7 @@ export const persistedModule: Module<any, any> = {
         scale: '',
         padding: '',
         margin: '',
+        autoScroll: 0,
       },
       readingDirection: '',
       swipe: false,
@@ -119,6 +120,9 @@ export const persistedModule: Module<any, any> = {
     },
     setWebreaderContinuousMargin(state, val) {
       state.webreader.continuous.margin = val
+    },
+    setWebreaderContinuousAutoScroll(state, val) {
+      state.webreader.continuous.autoScroll = val
     },
     setWebreaderReadingDirection(state, val) {
       state.webreader.readingDirection = val

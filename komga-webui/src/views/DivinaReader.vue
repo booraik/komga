@@ -231,6 +231,13 @@
                   :label="$t('bookreader.settings.page_margin')"
                 />
               </v-list-item>
+              <v-list-item>
+                <settings-select
+                  :items="continuousAutoScrollSpeeds"
+                  v-model="continuousAutoScroll"
+                  :label="$t('bookreader.settings.auto_scroll')"
+                />
+              </v-list-item>
             </template>
 
             <template v-if="!continuousReader">
@@ -366,6 +373,7 @@ import {
   ReaderLayoutSetting,
   SPLIT_2PAGE_LAYOUT,
 } from '@/functions/reader-pages'
+import {startAutoScroll} from '@/functions/auto-scroll'
 
 export default Vue.extend({
   name: 'DivinaReader',
@@ -418,9 +426,11 @@ export default Vue.extend({
         readingDirection: ReadingDirection.LEFT_TO_RIGHT,
         backgroundColor: 'black',
         autoScroll: 0,
+        continuousAutoScroll: 0,
       },
       autoScrollTimer: 0,
       autoScrollElapsed: 0,
+      stopContinuousAutoScroll: (() => undefined) as () => void,
       shortcuts: {} as any,
       notification: {
         enabled: false,
@@ -457,6 +467,11 @@ export default Vue.extend({
         text: x === 0 ? this.$i18n.t('bookreader.settings.side_padding_none').toString() : `${x}s`,
         value: x,
       })),
+      // pixels per second the webtoon reader scrolls down, 0 to disable
+      continuousAutoScrollSpeeds: [0, 25, 50, 75, 100, 150, 200, 300, 400, 600].map(x => ({
+        text: x === 0 ? this.$i18n.t('bookreader.settings.side_padding_none').toString() : `${x} px/s`,
+        value: x,
+      })),
     }
   },
   created() {
@@ -491,6 +506,7 @@ export default Vue.extend({
     this.pageMargin = this.$store.state.persistedState.webreader.continuous.margin
     this.backgroundColor = this.$store.state.persistedState.webreader.background
     this.autoScroll = this.$store.state.persistedState.webreader.autoScroll
+    this.continuousAutoScroll = this.$store.state.persistedState.webreader.continuous.autoScroll
 
     this.setup(this.bookId, Number(this.$route.query.page))
   },
@@ -500,6 +516,7 @@ export default Vue.extend({
     this.$vuetify.rtl = (this.$t('common.locale_rtl') === 'true')
     window.removeEventListener('keydown', this.keyPressed)
     clearInterval(this.autoScrollTimer)
+    this.stopContinuousAutoScroll()
     if (screenfull.isEnabled) {
       screenfull.off('change', this.fullscreenChanged)
       screenfull.exit()
@@ -533,10 +550,18 @@ export default Vue.extend({
       },
       immediate: true,
     },
+    continuousAutoScrollSpeed(speed) {
+      this.stopContinuousAutoScroll()
+      if (speed > 0) this.stopContinuousAutoScroll = startAutoScroll(speed, this.autoScrollPaused)
+    },
   },
   computed: {
     continuousReader(): boolean {
       return this.readingDirection === ReadingDirection.WEBTOON
+    },
+    // only the webtoon reader is scrolled, whatever the reading direction comes from
+    continuousAutoScrollSpeed(): number {
+      return this.continuousReader ? this.continuousAutoScroll : 0
     },
     progress(): number {
       return this.page / this.pagesCount * 100
@@ -733,6 +758,17 @@ export default Vue.extend({
           this.autoScrollElapsed = 0
           clearInterval(this.autoScrollTimer)
           if (seconds > 0) this.autoScrollTimer = window.setInterval(this.autoScrollTick, 1000)
+        }
+      },
+    },
+    continuousAutoScroll: {
+      get: function (): number {
+        return this.settings.continuousAutoScroll
+      },
+      set: function (speed: number): void {
+        if (this.continuousAutoScrollSpeeds.some(x => x.value === speed)) {
+          this.settings.continuousAutoScroll = speed
+          this.$store.commit('setWebreaderContinuousAutoScroll', speed)
         }
       },
     },
@@ -935,10 +971,15 @@ export default Vue.extend({
       const text = this.pageLayouts.find(x => x.value === setting)?.text
       this.sendNotification(`${this.$t('bookreader.cycling_page_layout')}: ${text}`)
     },
+    // auto scroll is held while a menu, or anything else that covers the reader, is shown
+    autoScrollPaused(): boolean {
+      return this.showToolbars || this.showSettings || this.showExplorer || this.showHelp
+        || !!document.querySelector('.v-overlay--active:not(.v-overlay--absolute)')
+    },
     autoScrollTick() {
       const reader = this.$refs.reader as any
-      // the countdown is held while a menu is shown, the tab is hidden, or the last page is reached
-      if (this.showToolbars || this.showSettings || this.showExplorer || this.showHelp || document.hidden || !reader?.canNext) {
+      // the countdown is held while auto scroll is paused, the tab is hidden, or the last page is reached
+      if (this.autoScrollPaused() || document.hidden || !reader?.canNext) {
         this.autoScrollElapsed = 0
       } else if (++this.autoScrollElapsed >= this.autoScroll) {
         this.autoScrollElapsed = 0
